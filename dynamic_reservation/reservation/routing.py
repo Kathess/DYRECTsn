@@ -54,7 +54,8 @@ def dijkstra_with_delay(graph, simple_graph, start, end, max_delay, weighted=Tru
             else:
                 weight = 1
             distance = current_distance + weight
-            delay = max((data['delay'] for u, v, data in graph.edges(data=True) if
+            # smallest budget on the link (highest priority): a lower bound, the exact check is check_reservation
+            delay = min((data['delay'] for u, v, data in graph.edges(data=True) if
                          u == current_vertex and v == neighbor and 'delay' in data), default=None)
             # graph[current_vertex][neighbor]['delay']
             d_delay = current_delay + delay

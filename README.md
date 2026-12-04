@@ -89,6 +89,30 @@ python3 optimization/demo_call.py
 ```
 Tested with Python 3.6, 3.9, 3.10, and 3.11.
 
+### Curve Inspector
+
+The Curve Inspector is a single HTML page that shows what DYRECTsn computes for a few example networks: what was
+given as input (network settings, flow requirements) and what DYRECTsn determined (paths, priority per hop, idle
+slopes, guaranteed latency, admission), plus the network-calculus curves behind it.
+
+To start it:
+
+1. Install the required packages (step 1 above): `pip install -r requirements.txt`
+2. From the uppermost folder (DYRECTsn), build the page and open it in your browser:
+```
+python3 viz/build.py --open
+```
+(On Windows use `python` instead of `python3`. Setting `PYTHONPATH` is not needed for this step.)
+
+The build runs DYRECTsn on the example networks in `example_networks/` and writes the results into
+`viz/out/dyrectsn_curve_inspector.html`. `viz/viewer.html` is only the template: opened directly it shows no results.
+After changing the code, build again to see the new results. The finished file works offline and can be
+shared as it is. To show your own network, add a function to `example_networks/scenarios.py` that returns
+`(graph_state, flows, description, layout)` and register it in `SCENARIOS`.
+
+The Curve Inspector (`viz/` and `example_networks/`) was developed with the help of Claude, Anthropic's AI assistant.
+The rest of the code was not.
+
 This project includes a GitHub Action for simple testing. The action is configured to automatically run tests when changes are pushed to the repository or a pull request is opened.
 You can find the configuration for this action in the `.github/workflows` directory.
 
