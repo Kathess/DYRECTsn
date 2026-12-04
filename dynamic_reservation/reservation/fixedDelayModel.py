@@ -132,8 +132,6 @@ def add_flow(flow,
                             statistics['used_idleSlopes']
                             statistics['used_backlogs']
     """
-    global out
-
     assert routing in [1, 2], "Routing method must be 1 or 2."
 
     # ---------------------------------------  Initialize  ---------------------------------------------
@@ -212,8 +210,6 @@ def clear_del_flow(graph_state, path):
 
 def remove_flow(flow,
                 graph_state):
-    global out
-
     # ---------------------------------------  Initialize  ---------------------------------------------
 
     assert flow.flowID in graph_state[
@@ -419,8 +415,9 @@ def find_path(graph_state, flow: Flow, routing=2):
                         new_cost = C + 1
                     else:
                         new_cost = C + simple_graph[u][v]['perc_res']
-                    # add max. delay on that link:
-                    new_delay = D + max((data['delay'] for ux, vx, data in graph.edges(data=True) if
+                    # add the smallest budget on that link (the highest priority): a lower bound, so no path is
+                    # dropped that some priority assignment could still admit; check_reservation does the exact check
+                    new_delay = D + min((data['delay'] for ux, vx, data in graph.edges(data=True) if
                                          ux == u and vx == v and 'delay' in data), default=None)
                     if new_delay <= flow.deadline:
                         new_path = path + [v]
@@ -446,7 +443,7 @@ def check_reservation(graph_state, path: List[Tuple], flow: Flow, redundant_flow
         given_prios, remaining_prios, indexes = modify_arrays_and_get_indexes(path, redundant_flow[0][1:])
         path = remaining_prios
 
-    if not flow.priority:
+    if flow.priority is None:  # priority 0 (highest) is a valid user choice
         prios = set(range(graph_state['max_priority']))  # set(range(graph.number_of_edges(path[0][0], path[0][1])))
         if not graph_state['constant_prio']:
             combinations = list(itertools.product(prios, repeat=len(path)))

@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DYRECTsn Curve Inspector</title>
+<style>
+/* Layout: lab-instrument console. Network map + flow list on the left, the selected queue's
+   network-calculus plot and its numbers on the right; stacks to one column on phones. */
+:root {
+  --bg: #f5f7f9;
+  --panel: #ffffff;
+  --fg: #18222e;
+  --muted: #5a6676;
+  --line: #d8dee6;
+  --grid: #e9edf2;
+  --accent: #0d6a8a;
+  --accent-soft: #d7eef5;
+  --arrival: #2453b8;
+  --service: #a85d00;
+  --budget: #7651c2;
+  --backlog: #b42318;
+  --ok: #1d7a46;
+  --warn: #9a5b00;
+  --font-display: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f151c; --panel: #161e27; --fg: #e3e9f0; --muted: #96a3b3; --line: #2a3542; --grid: #1f2933;
+    --accent: #5cc3e0; --accent-soft: #163845; --arrival: #7fa6ff; --service: #f0a64a; --budget: #b49cf2;
+    --backlog: #ff7b6e; --ok: #5fd08f; --warn: #f0b860; color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg); font: 14px/1.5 var(--font-body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 18px 32px;
+}
+h1, h2, h3 { font-family: var(--font-display); font-weight: 600; margin: 0; text-wrap: balance; }
+h1 { font-size: 1.55rem; letter-spacing: 0.01em; }
+h2 { font-size: 1.1rem; }
+h3 { font-size: 0.85rem; letter-spacing: 0.02em; color: var(--muted); font-weight: 600; }
+.mono, .num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+header.top { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: end; justify-content: space-between; margin-bottom: 14px; }
+header.top p { margin: 4px 0 0; color: var(--muted); max-width: 72ch; }
+.picker { display: grid; gap: 6px; justify-items: start; }
+.picker .grp { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.picker .grp > span { font: 600 12px var(--font-body); color: var(--muted); min-width: 7.5em; }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); }
+.seg button { font: 500 13px var(--font-body); color: var(--fg); background: none; border: 0; padding: 7px 14px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--panel); }
+.seg button:focus-visible, button:focus-visible, .chip:focus-visible, tr:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.layout { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 16px; align-items: start; }
+@media (max-width: 980px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-width: 0; }
+.stack { display: grid; gap: 16px; min-width: 0; }
+.panel-head { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; justify-content: space-between; margin-bottom: 10px; }
+.hint { color: var(--muted); font-size: 12.5px; margin: 0; }
+svg { display: block; width: 100%; height: auto; }
+#net .link { stroke: var(--line); stroke-width: 7; stroke-linecap: round; cursor: pointer; }
+#net .link.used { stroke: var(--accent); }
+#net .link.sel { stroke: var(--fg); }
+#net .path { fill: none; stroke: var(--budget); stroke-width: 4; stroke-dasharray: 7 5; pointer-events: none; }
+#net .node rect, #net .node circle { fill: var(--panel); stroke: var(--fg); stroke-width: 1.5; }
+#net .node text { font: 500 22px var(--font-mono); fill: var(--fg); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+#net .util { font: 18px var(--font-mono); fill: var(--muted); text-anchor: middle; pointer-events: none; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { font: 12.5px var(--font-mono); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; background: var(--panel); color: var(--fg); cursor: pointer; }
+.chip[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+.chip .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; background: var(--muted); vertical-align: 1px; }
+.chip.talker .dot { background: var(--service); }
+.chip.bridge .dot { background: var(--arrival); }
+.ports { display: grid; gap: 10px; margin-top: 10px; }
+.port-row { display: grid; grid-template-columns: 7.5em 1fr; gap: 8px; align-items: start; }
+.port-row .lbl { font: 12.5px var(--font-mono); color: var(--muted); padding-top: 3px; }
+.tbl-wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th { font: 600 12px var(--font-body); letter-spacing: 0.01em; color: var(--muted); }
+td.num, th.num { text-align: right; }
+td.wrap { white-space: normal; min-width: 9em; }
+.plot-wrap { overflow-x: auto; }
+.plot-wrap svg { min-width: 560px; }
+tbody tr { cursor: pointer; }
+tbody tr:hover { background: var(--grid); }
+tbody tr[aria-selected="true"] { background: var(--accent-soft); }
+.pill { display: inline-block; font: 500 11px var(--font-body); padding: 1px 8px; border-radius: 999px; border: 1px solid currentColor; }
+.pill.ok { color: var(--ok); } .pill.bad { color: var(--backlog); } .pill.warn { color: var(--warn); }
+.kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px 16px; margin: 4px 0 12px; }
+.kv div { min-width: 0; }
+.kv dt { font-size: 12.5px; color: var(--muted); }
+.kv dd { margin: 0; font: 500 15px var(--font-mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.kv dd small { font: 12px var(--font-body); color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12.5px; color: var(--muted); margin-top: 8px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { display: inline-block; width: 22px; height: 0; border-top: 2.5px solid; }
+.legend i.dash { border-top-style: dashed; }
+.legend i.dot { border-top-style: dotted; }
+#plot .axis { stroke: var(--muted); stroke-width: 1; }
+#plot .gridl { stroke: var(--grid); stroke-width: 1; }
+#plot .tick { font: 11px var(--font-mono); fill: var(--muted); }
+#plot .alabel { font: 12px var(--font-body); fill: var(--muted); }
+#plot .arr { stroke: var(--arrival); stroke-width: 2.5; fill: none; }
+#plot .srv { stroke: var(--service); stroke-width: 2.5; fill: none; }
+#plot .bud { stroke: var(--budget); stroke-width: 2; fill: none; stroke-dasharray: 7 5; }
+#plot .dly { stroke: var(--fg); stroke-width: 1.6; fill: none; }
+#plot .blg { stroke: var(--backlog); stroke-width: 1.6; fill: none; }
+#plot .kink { fill: var(--arrival); }
+#plot .flw { stroke: var(--arrival); stroke-width: 2; fill: none; stroke-dasharray: 2 4; stroke-linecap: round; }
+.stepper { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; padding: 8px 10px; border-radius: 8px; background: var(--accent-soft); }
+.chip:disabled { opacity: 0.45; cursor: default; }
+.curve-vals table { font-size: 12.5px; }
+#plot .anno { font: 500 12px var(--font-mono); }
+#plot .anno.d { fill: var(--fg); } #plot .anno.b { fill: var(--backlog); } #plot .anno.t { fill: var(--service); }
+.notes { display: grid; gap: 6px; margin-top: 10px; }
+.note { font-size: 13px; padding: 8px 10px; border-radius: 8px; border-left: 3px solid var(--line); background: var(--bg); }
+.note.warn { border-left-color: var(--warn); }
+.note.ok { border-left-color: var(--ok); }
+.empty { color: var(--muted); padding: 20px 0; }
+/* Input / Result overview: what the user specifies vs. what DYRECTsn determines */
+.headline { font: 600 1.05rem/1.45 var(--font-display); margin: 0 0 12px; padding: 10px 14px; border-radius: 10px; background: var(--accent-soft); max-width: 110ch; }
+.io-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; margin-bottom: 22px; }
+@media (max-width: 980px) { .io-grid { grid-template-columns: minmax(0, 1fr); } }
+.io-grid h3 { margin: 14px 0 6px; }
+.tag { display: inline-block; font: 600 11px var(--font-body); letter-spacing: 0.06em; text-transform: uppercase; padding: 2px 8px; border-radius: 4px; margin-right: 8px; vertical-align: 2px; }
+.tag.in { background: var(--line); color: var(--fg); }
+.tag.out { background: var(--accent); color: var(--panel); }
+.src { display: inline-block; font: 500 10.5px var(--font-body); padding: 0 6px; border-radius: 999px; margin-left: 6px; border: 1px solid; vertical-align: 1px; white-space: nowrap; }
+.src.auto { color: var(--accent); border-color: var(--accent); }
+.src.given { color: var(--muted); border-color: var(--line); }
+td .line + .line { margin-top: 2px; }
+.section-title { margin: 0 0 10px; }
+@media (prefers-reduced-motion: no-preference) { .chip, .seg button, tbody tr { transition: background-color 120ms ease; } }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div>
+    <h1>DYRECTsn Curve Inspector</h1>
+    <p id="desc"></p>
+  </div>
+  <div class="picker" id="scen"></div>
+</header>
+
+<p class="headline" id="headline"></p>
+<div class="io-grid">
+  <section class="panel">
+    <div class="panel-head"><h2><span class="tag in">Input</span>What is specified</h2><p class="hint">Network settings and the flows' requirements.</p></div>
+    <dl class="kv" id="netin"></dl>
+    <h3>Flow requirements</h3>
+    <div class="tbl-wrap"><table id="reqs"></table></div>
+  </section>
+  <section class="panel">
+    <div class="panel-head"><h2><span class="tag out">Result</span>What DYRECTsn determines</h2><p class="hint">Click a flow to trace it in the details below.</p></div>
+    <div class="tbl-wrap"><table id="flows"></table></div>
+    <h3>Idle slopes per port</h3>
+    <div class="tbl-wrap"><table id="slopes"></table></div>
+  </section>
+</div>
+
+<h2 class="section-title">Details: network calculus</h2>
+<div class="layout">
+  <div class="stack">
+    <section class="panel">
+      <div class="panel-head"><h2>Network</h2><p class="hint">Click a link to see its ports and queues. Number on a link: highest idle-slope share of the two directions.</p></div>
+      <svg id="net" viewBox="0 0 1000 620" role="img" aria-label="Network topology"></svg>
+      <div class="ports" id="ports"></div>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><h2>Flow detail</h2><p class="hint">Select a flow in the result table above.</p></div>
+      <div id="flowdetail"><p class="hint">No flow selected.</p></div>
+    </section>
+  </div>
+  <section class="panel" id="queue"></section>
+</div>
+
+<script id="data" type="application/json">/*__DATA__*/</script>
+<script>
+(() => {
+  const DATA = JSON.parse(document.getElementById('data').textContent);
+  const ALL = DATA.nets;
+  const NS = 'http://www.w3.org/2000/svg';
+  const us = s => s == null ? '–' : (s * 1e6).toFixed(s * 1e6 < 10 ? 2 : 1);
+  const kb = b => b == null ? '–' : (b / 1000).toFixed(2);
+  const mbps = r => r == null ? '–' : (r / 1e6).toFixed(r / 1e6 < 10 ? 3 : 2);
+  const el = (tag, attrs = {}, parent) => {
+    const e = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    if (parent) parent.appendChild(e);
+    return e;
+  };
+  const h = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; };
+  const qid = ([u, v, p]) => `${u}-${v}-${p}`;
+  const curFlow = () => S.flows.find(x => x.id === selFlow);
+  // click, or Enter (and Space if `space`) on a focusable element
+  const onActivate = (node, fn, space = false) => {
+    node.addEventListener('click', fn);
+    node.addEventListener('keydown', e => { if (e.key === 'Enter' || (space && e.key === ' ')) { e.preventDefault(); fn(); } });
+  };
+
+  let S = null, selQueue = null, selLink = null, selFlow = null, selHop = null;
+
+  // ------------------------------------------------------------------ curves
+  // arrival curve kinks [x, y, r]: alpha(t) = y_k + r_k (t - x_k) on [x_k, x_{k+1})
+  const alpha = (arr, t) => {
+    if (t < 0) return 0;
+    let k = 0;
+    for (let i = 0; i < arr.length; i++) if (arr[i][0] <= t) k = i;
+    const [x, y, r] = arr[k];
+    return y + r * (t - x);
+  };
+  const service = (q, t) => q.talker ? q.rate * t : Math.max(0, q.slope * (t - q.T));
+
+  // horizontal deviation as the code defines it (max over kinks), and where it is reached
+  function delayArg(q) {
+    if (q.talker) { const y0 = q.arrival[0][1]; return { x: 0, y: y0, d: y0 / q.rate }; }
+    let best = null;
+    for (const [x, y] of q.arrival) {
+      const d = q.T + y / q.slope - x;
+      if (!best || d > best.d) best = { x, y, d };
+    }
+    return best;
+  }
+  // exact vertical deviation of alpha above beta (max at T or at a kink right of T)
+  function backlogArg(q) {
+    const cands = [q.T, ...q.arrival.map(a => a[0]).filter(x => x > q.T)];
+    let best = null;
+    for (const t of cands) {
+      const b = alpha(q.arrival, t) - service(q, t);
+      if (!best || b > best.b) best = { t, b };
+    }
+    return best;
+  }
+
+  // ------------------------------------------------------------------ network
+  function drawNet() {
+    const svg = document.getElementById('net');
+    svg.replaceChildren();
+    const P = n => { const o = S.nodes.find(m => m.id === n); return [70 + o.x * 860, 50 + o.y * 520]; };
+    const used = new Set(S.queues.map(q => [q.u, q.v].sort().join('|')));
+    for (const l of S.links) {
+      const [a, b] = [P(l.a), P(l.b)];
+      const key = [l.a, l.b].join('|');
+      const line = el('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], class: 'link' + (used.has(key) ? ' used' : '') + (selLink === key ? ' sel' : ''), tabindex: 0, role: 'button', 'aria-label': `Link ${l.a}–${l.b}` }, svg);
+      onActivate(line, () => selectLink(key), true);
+      const util = Math.max(...Object.values(l.ports).map(p => p.util || 0));
+      if (util > 0) {
+        const t = el('text', { x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 - 12, class: 'util' }, svg);
+        t.textContent = (util * 100).toFixed(0) + ' %';
+      }
+    }
+    if (selFlow) {
+      const f = curFlow();
+      f.paths.forEach((path, i) => {
+        const pts = [P(path[0][0]), ...path.map(hp => P(hp[1]))];
+        const off = (i - (f.paths.length - 1) / 2) * 7;
+        el('polyline', { points: pts.map(p => `${p[0] + off},${p[1] + off}`).join(' '), class: 'path' }, svg);
+      });
+    }
+    for (const n of S.nodes) {
+      const [x, y] = P(n.id);
+      const g = el('g', { class: 'node' }, svg);
+      if (n.kind === 'bridge') el('rect', { x: x - 30, y: y - 21, width: 60, height: 42, rx: 5 }, g);
+      else el('circle', { cx: x, cy: y, r: 27 }, g);
+      el('text', { x, y }, g).textContent = n.id;
+    }
+  }
+
+  function selectLink(key) {
+    selLink = key;
+    drawNet();
+    const l = S.links.find(x => [x.a, x.b].join('|') === key);
+    const box = document.getElementById('ports');
+    box.replaceChildren();
+    for (const [name, port] of Object.entries(l.ports)) {
+      const qs = S.queues.filter(q => q.u === port.from && q.v === port.to);
+      const row = h(`<div class="port-row"><div class="lbl">${port.from} → ${port.to}</div><div class="chips"></div></div>`);
+      if (!qs.length) row.querySelector('.chips').appendChild(h(`<span class="hint">no reserved traffic${port.talker ? ' (talker port)' : ''}</span>`));
+      for (const q of qs) {
+        const c = h(`<button class="chip ${q.talker ? 'talker' : 'bridge'}" aria-pressed="${q.id === selQueue}"><span class="dot"></span>queue ${q.p}${q.talker ? ' · talker' : ''}</button>`);
+        c.addEventListener('click', () => selectQueue(q.id));
+        row.querySelector('.chips').appendChild(c);
+      }
+      box.appendChild(row);
+    }
+  }
+
+  // ------------------------------------------------------------------ input / result
+  const SRC = { auto: '<span class="src auto">DYRECTsn</span>', given: '<span class="src given">given</span>' };
+  const bitsTxt = b => b >= 10000 ? `${+(b / 1000).toFixed(1)} kbit` : `${+b.toFixed(0)} bit`;
+  const list = (vals, fmt) => vals.map(v => v == null ? '∞' : fmt(v)).join(' / ');
+  const worstOf = f => f.budget_delays.length ? Math.max(...f.budget_delays) : null;
+  const prioSrc = f => (f.given_paths || f.priority != null) ? 'given' : 'auto';
+  const autoHops = f => f.reserved && prioSrc(f) === 'auto' ? f.paths.reduce((n, p) => n + p.length, 0) : 0;
+  const shaped = () => S.queues.filter(q => !q.talker && q.slope > 0);
+
+  function drawHeadline() {
+    const req = S.flows.length, ok = S.flows.filter(f => f.reserved);
+    const met = ok.filter(f => worstOf(f) <= f.deadline + 1e-15).length;
+    const paths = ok.filter(f => !f.given_paths).reduce((n, f) => n + f.paths.length, 0);
+    const hops = ok.reduce((n, f) => n + f.paths.reduce((m, p) => m + p.length, 0), 0);
+    const parts = [];
+    if (paths) parts.push(`${paths} path${paths > 1 ? 's' : ''}`);
+    const ah = S.flows.reduce((n, f) => n + autoHops(f), 0);
+    if (ah) parts.push(`the priority on ${ah === hops ? 'all' : ah + ' of'} ${hops} hops`);
+    parts.push(`${shaped().length} idle slopes`);
+    const chose = parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : parts[0];
+    document.getElementById('headline').textContent =
+      `${req} flow${req > 1 ? 's' : ''} requested → ${ok.length} admitted. DYRECTsn chose ${chose}. ` +
+      (met === ok.length ? `Every admitted flow has a guaranteed latency within its deadline.` : `${ok.length - met} admitted flow(s) exceed the deadline.`);
+  }
+
+  function drawInput() {
+    const n = S.network;
+    document.getElementById('netin').innerHTML = `
+      <div><dt>Link rate</dt><dd>${list(n.rates, mbps)} <small>Mbit/s</small></dd></div>
+      <div><dt>CBS queues per port</dt><dd>${n.queues.join(' / ')}</dd></div>
+      <div><dt>Delay budget per queue</dt><dd>${n.budgets.map(b => list(b, us)).join(' / ')} <small>µs</small></dd></div>
+      <div><dt>Kept for best effort</dt><dd>${list(n.be_share, v => (v * 100).toFixed(0))} <small>%</small></dd></div>
+      <div><dt>Largest best-effort frame</dt><dd>${list(n.max_be_frame, v => v.toFixed(0))} <small>bit</small></dd></div>
+      <div><dt>Buffer per queue</dt><dd>${list(n.buffer, kb)} <small>${n.buffer.some(v => v != null) ? 'kbit' : ''}</small></dd></div>`;
+    const t = document.getElementById('reqs');
+    t.innerHTML = `<thead><tr><th>Flow</th><th>From → to</th><th class="num">Data / interval</th><th class="num">Interval µs</th><th class="num">Deadline µs</th><th class="num">Max frame</th><th>Redundancy</th><th>Priority</th><th>Path</th></tr></thead>`;
+    const tb = document.createElement('tbody');
+    for (const f of S.flows) {
+      tb.appendChild(h(`<tr><td class="mono">${f.id}</td><td class="mono wrap">${f.source} → ${f.sinks.join(', ')}</td>
+        <td class="num mono">${bitsTxt(f.bits)}${f.frames > 1 ? ` <small>(${f.frames} frames)</small>` : ''}</td>
+        <td class="num mono">${us(f.interval)}</td><td class="num mono">${us(f.deadline)}</td><td class="num mono">${bitsTxt(f.frame)}</td>
+        <td>${f.redundancy ? 'FRER' : '–'}</td>
+        <td class="mono">${f.priority != null ? f.priority : (f.given_paths ? 'in path' : '–')}</td>
+        <td>${f.given_paths ? 'given' : '–'}</td></tr>`));
+    }
+    t.appendChild(tb);
+  }
+
+  function drawFlows() {
+    const t = document.getElementById('flows');
+    t.innerHTML = `<thead><tr><th>Flow</th><th>Path(s)</th><th>Priority per hop</th><th class="num">Guaranteed µs</th><th class="num">Deadline µs</th><th>Status</th></tr></thead>`;
+    const tb = document.createElement('tbody');
+    for (const f of S.flows) {
+      const worst = worstOf(f);
+      const status = !f.reserved ? '<span class="pill bad">rejected</span>' : (worst <= f.deadline + 1e-15 ? '<span class="pill ok">admitted</span>' : '<span class="pill warn">over deadline</span>');
+      const paths = f.reserved ? f.paths.map(p => `<div class="line">${[p[0][0], ...p.map(hp => hp[1])].join(' → ')}</div>`).join('') : '–';
+      const prios = f.reserved ? f.paths.map(p => `<div class="line">${p.map(hp => hp[2]).join(' · ')}</div>`).join('') : '–';
+      const frer = f.reserved && f.redundancy && f.frer.start_node != null ? `<div class="line hint">FRER: split at ${f.frer.start_node}, merge at ${f.frer.end_node}${SRC[f.given_frer ? 'given' : 'auto']}</div>` : '';
+      const tr = h(`<tr tabindex="0" aria-selected="${f.id === selFlow}"><td class="mono">${f.id}</td>
+        <td class="mono wrap">${paths}${f.reserved ? SRC[f.given_paths ? 'given' : 'auto'] : ''}${frer}</td>
+        <td class="mono">${prios}${f.reserved ? SRC[prioSrc(f)] : ''}</td>
+        <td class="num mono">${us(worst)}</td><td class="num mono">${us(f.deadline)}</td><td>${status}</td></tr>`);
+      onActivate(tr, () => selectFlow(f.id));
+      tb.appendChild(tr);
+    }
+    t.appendChild(tb);
+  }
+
+  function drawSlopes() {
+    const t = document.getElementById('slopes');
+    t.innerHTML = `<thead><tr><th>Port</th><th class="num">Queue</th><th class="num">Idle slope Mbit/s</th><th class="num">Share of link</th><th>Flows</th></tr></thead>`;
+    const tb = document.createElement('tbody');
+    for (const q of shaped()) {
+      const tr = h(`<tr tabindex="0" aria-selected="${q.id === selQueue}"><td class="mono">${q.u} → ${q.v}</td><td class="num mono">${q.p}</td>
+        <td class="num mono">${mbps(q.slope)}${SRC.auto}</td><td class="num mono">${(q.slope / q.rate * 100).toFixed(1)} %</td>
+        <td class="mono wrap">${q.flows.join(', ')}</td></tr>`);
+      onActivate(tr, () => selectQueue(q.id));
+      tb.appendChild(tr);
+    }
+    t.appendChild(tb);
+  }
+
+  // Flow selection: clicking a flow in the table toggles it; everything else only re-renders.
+  function selectFlow(id) {
+    selFlow = selFlow === id ? null : id;
+    selHop = null;
+    drawFlows(); drawNet(); renderFlowDetail();
+    if (selFlow) {
+      const f = curFlow();
+      if (f.reserved && f.paths.length) goHop(0, 0);
+    } else if (selQueue) drawQueue(S.queues.find(x => x.id === selQueue));
+  }
+
+  function renderFlowDetail() {
+    const box = document.getElementById('flowdetail');
+    box.replaceChildren();
+    if (!selFlow) { box.appendChild(h('<p class="hint">No flow selected.</p>')); return; }
+    const f = curFlow();
+    if (!f.reserved) { box.appendChild(h(`<p class="hint">Not admitted: no path and priority assignment passed admission.</p>`)); return; }
+    f.paths.forEach((path, pi) => {
+      const rows = path.map(([u, v, p], hi) => {
+        const q = S.queues.find(x => x.id === qid([u, v, p]));
+        const on = selHop && selHop.pi === pi && selHop.hi === hi;
+        return `<tr data-pi="${pi}" data-hi="${hi}" tabindex="0" aria-selected="${on}"><td class="num mono">${hi + 1}</td><td class="mono">${u} → ${v}</td><td class="num mono">${p}</td><td class="num mono">${us(q && q.budget)}</td><td class="num mono">${us(q && q.delay)}</td><td class="num mono">${q && !q.talker ? mbps(q.slope) : 'talker'}</td></tr>`;
+      }).join('');
+      const tbl = h(`<div class="tbl-wrap" style="margin-top:12px"><h3>Path ${pi + 1}: budget ${us(f.budget_delays[pi])} µs, current ${us(f.current_delays[pi])} µs</h3><table><thead><tr><th class="num">#</th><th>Hop</th><th class="num">Queue</th><th class="num">Budget D µs</th><th class="num">Bound d µs</th><th class="num">Idle slope Mbit/s</th></tr></thead><tbody>${rows}</tbody></table></div>`);
+      tbl.querySelectorAll('tbody tr').forEach(r => onActivate(r, () => goHop(+r.dataset.pi, +r.dataset.hi)));
+      box.appendChild(tbl);
+    });
+    if (f.redundancy && f.frer.start_node != null) {
+      const c = f.frer;
+      box.appendChild(h(`<p class="hint" style="margin-top:10px">FRER: replicate after ${c.start_node}, eliminate at ${c.end_node}; ${c.match_recovery ? 'match recovery' : 'vector recovery, history length ' + c.history_length}; reset timer ${us(c.reset_timer)} µs.</p>`));
+    }
+  }
+
+  // Step along a flow's path: the flow table stays open, the queue panel follows.
+  function goHop(pi, hi) {
+    const f = curFlow();
+    if (!f || !f.paths[pi] || !f.paths[pi][hi]) return;
+    selHop = { pi, hi };
+    showQueue(qid(f.paths[pi][hi]));
+    renderFlowDetail();
+  }
+
+  // ------------------------------------------------------------------ queue plot
+  // Selecting a queue from the network keeps the flow selection; the hop marker is kept
+  // only if the queue lies on the selected flow's path.
+  function selectQueue(id) {
+    if (selFlow && selHop) {
+      const f = curFlow();
+      if (qid(f.paths[selHop.pi][selHop.hi]) !== id) {
+        selHop = null;
+        f.paths.forEach((path, pi) => path.forEach((hop, hi) => { if (!selHop && qid(hop) === id) selHop = { pi, hi }; }));
+      }
+    }
+    showQueue(id);
+    renderFlowDetail();
+  }
+
+  function showQueue(id) {
+    selQueue = id;
+    document.querySelectorAll('#slopes tbody tr').forEach((r, i) => r.setAttribute('aria-selected', shaped()[i].id === id));
+    const q = S.queues.find(x => x.id === id);
+    selectLink([q.u, q.v].sort().join('|'));
+    drawQueue(q);
+  }
+
+  function flowCurveHere(q) {
+    if (!selFlow || !selHop) return null;
+    const f = curFlow();
+    if (qid(f.paths[selHop.pi][selHop.hi]) !== q.id) return null;
+    return { f, curve: f.hop_curves[selHop.pi][selHop.hi], pi: selHop.pi, hi: selHop.hi, n: f.paths[selHop.pi].length };
+  }
+
+  function curveTable(title, curve, id) {
+    const rows = curve.map(([x, y, r], k) => `<tr><td class="num mono">${k}</td><td class="num mono">${(x * 1e6).toFixed(4)}</td><td class="num mono">${(y / 1000).toFixed(4)}</td><td class="num mono">${(r / 1e6).toFixed(4)}</td></tr>`).join('');
+    const box = h(`<div class="tbl-wrap curve-vals"><div class="panel-head" style="margin:12px 0 4px"><h3>${title}</h3><button class="chip" type="button" id="${id}">Copy as CSV</button></div>
+      <table><thead><tr><th class="num">Kink k</th><th class="num">x_k [µs]</th><th class="num">α(x_k) = y_k [kbit]</th><th class="num">rate r_k after x_k [Mbit/s]</th></tr></thead><tbody>${rows}</tbody></table>
+      <p class="hint">α(t) = y_k + r_k (t − x_k) for x_k ≤ t &lt; x_(k+1); the burst is y_0 at t = 0⁺. Full precision in the CSV.</p></div>`);
+    box.querySelector('button').addEventListener('click', e => {
+      const csv = 'x_s,y_bit,r_bit_per_s\n' + curve.map(c => c.join(',')).join('\n');
+      const btn = e.currentTarget;
+      const done = ok => { btn.textContent = ok ? 'Copied' : 'Copy failed: select the table'; setTimeout(() => btn.textContent = 'Copy as CSV', 1800); };
+      if (navigator.clipboard) navigator.clipboard.writeText(csv).then(() => done(true), () => done(false)); else done(false);
+    });
+    return box;
+  }
+
+  function drawQueue(q) {
+    const box = document.getElementById('queue');
+    if (!q || !q.arrival.length) { box.innerHTML = '<p class="empty">Select a queue.</p>'; return; }
+    const kind = q.talker ? 'Talker port (modelled as line rate, no CBS)' : 'Bridge port, credit-based shaper';
+    const da = delayArg(q), ba = q.talker ? null : backlogArg(q);
+    const fc = flowCurveHere(q);
+    const step = fc ? `<div class="stepper" role="group" aria-label="Step along the flow">
+        <button class="chip" type="button" id="prevHop" ${fc.hi === 0 ? 'disabled' : ''}>◀ previous hop</button>
+        <span class="mono">${fc.f.id} · path ${fc.pi + 1} · hop ${fc.hi + 1} of ${fc.n}</span>
+        <button class="chip" type="button" id="nextHop" ${fc.hi === fc.n - 1 ? 'disabled' : ''}>next hop ▶</button></div>` : '';
+    box.replaceChildren(h(`<div>
+      ${step}
+      <div class="panel-head"><h2>Port ${q.u} → ${q.v}, queue ${q.p}</h2><p class="hint">${kind}</p></div>
+      <dl class="kv">
+        <div><dt>Delay budget D</dt><dd>${us(q.budget)} <small>µs</small></dd></div>
+        <div><dt>Delay bound d</dt><dd>${us(q.delay)} <small>µs</small></dd></div>
+        ${q.talker ? `<div><dt>Link rate C</dt><dd>${mbps(q.rate)} <small>Mbit/s</small></dd></div>` : `
+        <div><dt>Idle slope I</dt><dd>${mbps(q.slope)} <small>Mbit/s</small></dd></div>
+        <div><dt>Latency T</dt><dd>${us(q.T)} <small>µs</small></dd></div>
+        <div><dt>Backlog b (code)</dt><dd>${kb(q.backlog)} <small>kbit</small></dd></div>
+        <div><dt>Buffer</dt><dd>${q.buffer == null ? '∞' : kb(q.buffer)} <small>${q.buffer == null ? '' : 'kbit'}</small></dd></div>`}
+        <div><dt>Flows</dt><dd>${q.flows.join(', ') || '–'}</dd></div>
+        <div><dt>Shaper</dt><dd>${q.talker ? 'talker (strict priority)' : 'CBS'}</dd></div>
+        <div><dt>Port idle slopes</dt><dd>${q.slopes.map(mbps).join(' / ')} <small>Mbit/s</small></dd></div>
+      </dl>
+      <div class="plot-wrap"><svg id="plot" viewBox="0 0 720 380" role="img" aria-label="Arrival and service curve"></svg></div>
+      <div class="legend">
+        <span><i style="border-color:var(--arrival)"></i>arrival α(t) of the queue</span>
+        ${fc ? `<span><i class="dot" style="border-color:var(--arrival)"></i>flow ${fc.f.id} alone, α_f at this hop</span>` : ''}
+        <span><i style="border-color:var(--service)"></i>${q.talker ? 'link rate C·t' : 'service β(t) = I·[t − T]⁺'}</span>
+        <span><i class="dash" style="border-color:var(--budget)"></i>budget envelope α(t − D): service must stay above</span>
+        <span><i style="border-color:var(--fg)"></i>delay d</span>
+        ${q.talker ? '' : '<span><i style="border-color:var(--backlog)"></i>backlog b</span>'}
+      </div>
+      <div class="notes" id="notes"></div>
+      <div id="vals"></div>
+    </div>`));
+    if (fc) {
+      document.getElementById('prevHop').addEventListener('click', () => goHop(fc.pi, fc.hi - 1));
+      document.getElementById('nextHop').addEventListener('click', () => goHop(fc.pi, fc.hi + 1));
+    }
+    plot(q, da, ba, fc && fc.curve);
+    const notes = document.getElementById('notes');
+    const dOk = Math.abs(da.d - q.delay) <= 1e-12 + 1e-9 * q.delay;
+    notes.appendChild(h(`<div class="note ${dOk ? 'ok' : 'warn'}">Delay read from the drawing: ${us(da.d)} µs at the kink t = ${us(da.x)} µs. ${dOk ? 'Matches the code (getdelay).' : 'Differs from the code value ' + us(q.delay) + ' µs.'} ${q.delay <= q.budget + 1e-12 ? 'Within the budget.' : 'Exceeds the budget.'}</div>`));
+    if (ba) {
+      const bOk = Math.abs(ba.b - q.backlog) <= 1e-6 * Math.max(1, q.backlog);
+      notes.appendChild(h(`<div class="note ${bOk ? 'ok' : 'warn'}">Backlog read from the drawing: ${kb(ba.b)} kbit at t = ${us(ba.t)} µs. ${bOk ? 'Matches the code (getbacklog).' : 'The code reports ' + kb(q.backlog) + ' kbit, an over-estimate.'}</div>`));
+    }
+    if (fc) notes.appendChild(h(`<div class="note">Flow ${fc.f.id} at hop ${fc.hi + 1}: its own curve, shifted by the budgets of the previous hops${fc.f.interval >= fc.f.deadline ? ' (no shift: interval ≥ deadline)' : ''}. It is part of the queue's arrival curve, together with the other flows and after input-link and upstream-shaper limits.</div>`));
+    const vals = document.getElementById('vals');
+    vals.appendChild(curveTable(`Arrival curve of the queue (${q.arrival.length} kinks)`, q.arrival, 'copyQ'));
+    if (fc) vals.appendChild(curveTable(`Flow ${fc.f.id} at this hop`, fc.curve, 'copyF'));
+  }
+
+  function niceTicks(max, n = 5) {
+    const raw = max / n, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+    const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= raw);
+    const out = []; for (let v = 0; v <= max + 1e-12; v += step) out.push(v); return out;
+  }
+
+  function plot(q, da, ba, flowCurve) {
+    const svg = document.getElementById('plot');
+    const W = 720, H = 380, L = 64, R = 18, T = 16, B = 46;
+    const lastX = q.arrival[q.arrival.length - 1][0];
+    const tMax = 1.35 * Math.max(q.budget, da.x + da.d, lastX, q.T || 0, 1e-7);
+    const yCand = [alpha(q.arrival, tMax), da.y, ba ? alpha(q.arrival, ba.t) : 0];
+    const yMax = 1.12 * Math.max(...yCand);
+    const xs = t => L + (t / tMax) * (W - L - R);
+    const ys = y => H - B - (y / yMax) * (H - T - B);
+    const clipY = y => Math.max(y, 0);
+    const defs = el('defs', {}, svg), cp = el('clipPath', { id: 'plotclip' }, defs);
+    el('rect', { x: L, y: T, width: W - L - R, height: H - T - B }, cp);
+    for (const v of niceTicks(tMax * 1e6)) {
+      el('line', { x1: xs(v / 1e6), x2: xs(v / 1e6), y1: T, y2: H - B, class: 'gridl' }, svg);
+      el('text', { x: xs(v / 1e6), y: H - B + 16, class: 'tick', 'text-anchor': 'middle' }, svg).textContent = +v.toFixed(2);
+    }
+    for (const v of niceTicks(yMax / 1000)) {
+      el('line', { x1: L, x2: W - R, y1: ys(v * 1000), y2: ys(v * 1000), class: 'gridl' }, svg);
+      el('text', { x: L - 8, y: ys(v * 1000) + 4, class: 'tick', 'text-anchor': 'end' }, svg).textContent = +v.toFixed(2);
+    }
+    el('line', { x1: L, x2: W - R, y1: H - B, y2: H - B, class: 'axis' }, svg);
+    el('line', { x1: L, x2: L, y1: T, y2: H - B, class: 'axis' }, svg);
+    el('text', { x: (L + W - R) / 2, y: H - 8, class: 'alabel', 'text-anchor': 'middle' }, svg).textContent = 'time t [µs]';
+    el('text', { x: 14, y: (T + H - B) / 2, class: 'alabel', 'text-anchor': 'middle', transform: `rotate(-90 14 ${(T + H - B) / 2})` }, svg).textContent = 'data [kbit]';
+
+    // sampled polylines (curves are piecewise linear; sample at kinks + dense grid)
+    const samples = new Set([0, tMax, q.budget, q.T || 0]);
+    q.arrival.forEach(a => { samples.add(a[0]); samples.add(a[0] + q.budget); });
+    for (let i = 0; i <= 400; i++) samples.add(tMax * i / 400);
+    const ts = [...samples].filter(t => t >= 0 && t <= tMax).sort((a, b) => a - b);
+    const poly = (fn, cls) => el('polyline', { 'clip-path': 'url(#plotclip)', points: ts.map(t => `${xs(t).toFixed(2)},${ys(clipY(fn(t))).toFixed(2)}`).join(' '), class: cls }, svg);
+    // arrival curve: jump to the burst at 0+
+    el('line', { x1: xs(0), y1: ys(0), x2: xs(0), y2: ys(q.arrival[0][1]), class: 'arr' }, svg);
+    poly(t => alpha(q.arrival, t), 'arr');
+    if (flowCurve) {
+      el('line', { x1: xs(0), y1: ys(0), x2: xs(0), y2: ys(flowCurve[0][1]), class: 'flw' }, svg);
+      poly(t => alpha(flowCurve, t), 'flw');
+    }
+    poly(t => t < q.budget ? 0 : alpha(q.arrival, t - q.budget), 'bud');
+    poly(t => service(q, t), 'srv');
+    q.arrival.forEach(([x, y]) => el('circle', { cx: xs(x), cy: ys(y), r: 3.2, class: 'kink' }, svg));
+
+    // latency T marker
+    if (!q.talker && q.T > 0) {
+      el('line', { x1: xs(q.T), x2: xs(q.T), y1: H - B, y2: H - B - 8, class: 'srv' }, svg);
+      el('text', { x: xs(q.T), y: H - B - 12, class: 'anno t', 'text-anchor': 'middle' }, svg).textContent = 'T';
+    }
+    // delay arrow
+    const arrow = (x1, y1, x2, y2, cls) => {
+      el('line', { x1, y1, x2, y2, class: cls }, svg);
+      const ang = Math.atan2(y2 - y1, x2 - x1), s = 7;
+      [x1, x2].forEach((x, i) => {
+        const y = i ? y2 : y1, a = i ? ang : ang + Math.PI;
+        el('polyline', { points: `${x - s * Math.cos(a - 0.45)},${y - s * Math.sin(a - 0.45)} ${x},${y} ${x - s * Math.cos(a + 0.45)},${y - s * Math.sin(a + 0.45)}`, class: cls }, svg);
+      });
+    };
+    const dy = ys(da.y);
+    arrow(xs(da.x), dy, xs(da.x + da.d), dy, 'dly');
+    el('text', { x: (xs(da.x) + xs(da.x + da.d)) / 2, y: dy - 8, class: 'anno d', 'text-anchor': 'middle' }, svg).textContent = `d = ${us(da.d)} µs`;
+    if (ba && ba.b > 0) {
+      const y1 = ys(service(q, ba.t)), y2 = ys(alpha(q.arrival, ba.t));
+      arrow(xs(ba.t), y1, xs(ba.t), y2, 'blg');
+      el('text', { x: xs(ba.t) + 8, y: (y1 + y2) / 2 + 4, class: 'anno b' }, svg).textContent = `b = ${kb(ba.b)} kbit`;
+    }
+  }
+
+  // ------------------------------------------------------------------ scenario switch
+  function load(name) {
+    S = ALL[name];
+    document.getElementById('desc').textContent = S.description;
+    document.querySelectorAll('#scen button').forEach(b => b.setAttribute('aria-pressed', b.dataset.s === name));
+    selFlow = null; selLink = null; selHop = null;
+    // start with the busiest bridge queue
+    const start = S.queues.filter(q => !q.talker && q.slope > 0).sort((a, b) => b.arrival.length - a.arrival.length || b.slope - a.slope)[0] || S.queues[0];
+    drawHeadline(); drawInput(); drawFlows(); drawSlopes();
+    renderFlowDetail();
+    selectQueue(start.id);
+  }
+  const picker = document.getElementById('scen');
+  DATA.groups.forEach(g => {
+    const row = h(`<div class="grp"><span>${g.label}</span><div class="seg" role="group" aria-label="${g.label}"></div></div>`);
+    g.items.forEach(k => {
+      const b = h(`<button data-s="${k}" aria-pressed="false">${ALL[k].label}</button>`);
+      b.addEventListener('click', () => load(k));
+      row.querySelector('.seg').appendChild(b);
+    });
+    picker.appendChild(row);
+  });
+  load(DATA.groups[0].items[0]);
+})();
+</script>
+</body>
+</html>

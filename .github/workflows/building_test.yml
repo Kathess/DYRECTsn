@@ -40,3 +40,6 @@ jobs:
     - name: Test by running demo_call.py
       run: |
         python3 optimization/demo_call.py
+    - name: Build the Curve Inspector
+      run: |
+        python3 viz/build.py
