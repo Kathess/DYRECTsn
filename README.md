@@ -87,7 +87,7 @@ export PYTHONPATH=.
 ```
 python3 optimization/demo_call.py
 ```
-Tested with Python 3.6, 3.9, 3.10, and 3.11.
+Tested with Python 3.10, 3.11 and 3.12 (automatically on GitHub Actions). Python 3.9 and older are no longer supported.
 
 ### Curve Inspector
 
