@@ -47,6 +47,8 @@ h3 { font-size: 0.85rem; letter-spacing: 0.02em; color: var(--muted); font-weigh
 .mono, .num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 header.top { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: end; justify-content: space-between; margin-bottom: 14px; }
 header.top p { margin: 4px 0 0; color: var(--muted); max-width: 72ch; }
+header.top > div:first-child { flex: 1 1 34rem; }   /* title block takes the free width; the picker wraps below if it does not fit */
+header.top p.credit { color: var(--fg); max-width: none; }
 .picker { display: grid; gap: 6px; justify-items: start; }
 .picker .grp { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .picker .grp > span { font: 600 12px var(--font-body); color: var(--muted); min-width: 7.5em; }
@@ -122,7 +124,10 @@ tbody tr[aria-selected="true"] { background: var(--accent-soft); }
 .note.ok { border-left-color: var(--ok); }
 .empty { color: var(--muted); padding: 20px 0; }
 /* Input / Result overview: what the user specifies vs. what DYRECTsn determines */
-.headline { font: 600 1.05rem/1.45 var(--font-display); margin: 0 0 12px; padding: 10px 14px; border-radius: 10px; background: var(--accent-soft); max-width: 110ch; }
+.headline { margin: 0 0 12px; padding: 10px 14px; border-radius: 10px; background: var(--accent-soft); max-width: 110ch; }
+.headline p { margin: 0; }
+#headline { font: 600 1.05rem/1.45 var(--font-display); }
+#desc { margin-top: 4px; color: var(--muted); }
 .io-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; margin-bottom: 22px; }
 @media (max-width: 980px) { .io-grid { grid-template-columns: minmax(0, 1fr); } }
 .io-grid h3 { margin: 14px 0 6px; }
@@ -142,12 +147,15 @@ td .line + .line { margin-top: 2px; }
 <header class="top">
   <div>
     <h1>DYRECTsn Curve Inspector</h1>
-    <p id="desc"></p>
+    <p class="credit"><strong>This Curve Inspector was developed with the help of Claude, Anthropic's AI assistant to show the concepts of the framework. The rest of the code is self-developed.</strong></p>
   </div>
   <div class="picker" id="scen"></div>
 </header>
 
-<p class="headline" id="headline"></p>
+<div class="headline">
+  <p id="headline"></p>
+  <p id="desc"></p>
+</div>
 <div class="io-grid">
   <section class="panel">
     <div class="panel-head"><h2><span class="tag in">Input</span>What is specified</h2><p class="hint">Network settings and the flows' requirements.</p></div>
